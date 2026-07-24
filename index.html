@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>网页连连看</title>
+<title>连连看</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent;}
 body{
@@ -76,8 +76,13 @@ button:active{background:#2669e0}
 <canvas id="canvas"></canvas>
 
 <script>
-const ROW = 6;
-const COL = 8;
+// 可视棋盘大小（界面展示）
+const VIEW_ROW = 6;
+const VIEW_COL = 8;
+// 逻辑棋盘：上下左右扩充一圈虚拟边界（外围永远为空）
+const ROW = VIEW_ROW + 2;
+const COL = VIEW_COL + 2;
+
 const ICONS = ['🍎','🍐','🍊','🍋','🍇','🍓','🍒','🥝','🍑','🥭','🍌','🫐'];
 let grid = [];
 let select = null;
@@ -91,12 +96,31 @@ const gameBox = document.getElementById('gameBox');
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 
+let boxPadding;
+let cellGap;
+let cellW;
+
 function resizeCanvas(){
     const rect = gameBox.getBoundingClientRect();
     canvas.width = rect.width;
     canvas.height = rect.height;
     canvas.style.left = rect.left + 'px';
     canvas.style.top = rect.top + 'px';
+
+    const style = getComputedStyle(gameBox);
+    boxPadding = parseFloat(style.paddingLeft);
+    cellGap = parseFloat(style.gap);
+    cellW = (canvas.width - boxPadding*2 - cellGap*(VIEW_COL-1)) / VIEW_COL;
+}
+
+// 判断坐标是否是外围虚拟边界（永远空位）
+function isBorder(r,c){
+    return r === 0 || r === ROW-1 || c === 0 || c === COL-1;
+}
+// 安全读取格子状态
+function getCellShow(r,c){
+    if(isBorder(r,c)) return false;
+    return grid[r][c].show;
 }
 
 function initGame(){
@@ -110,23 +134,33 @@ function initGame(){
     lastPath = [];
     gameBox.innerHTML = '';
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    gameBox.style.gridTemplateColumns = `repeat(${COL},1fr)`;
+    gameBox.style.gridTemplateColumns = `repeat(${VIEW_COL},1fr)`;
+
+    grid = [];
+    for(let r=0;r<ROW;r++){
+        grid[r] = [];
+        for(let c=0;c<COL;c++){
+            if(isBorder(r,c)){
+                grid[r][c] = {icon:null, show:false};
+            }else{
+                grid[r][c] = {icon:'', show:true};
+            }
+        }
+    }
 
     let arr = [];
-    let total = ROW * COL;
+    let total = VIEW_ROW * VIEW_COL;
     for(let i=0;i<total/2;i++){
         let icon = ICONS[i % ICONS.length];
         arr.push(icon,icon);
     }
     arr.sort(()=>Math.random()-0.5);
 
-    grid = [];
     let idx=0;
-    for(let r=0;r<ROW;r++){
-        grid[r] = [];
-        for(let c=0;c<COL;c++){
+    for(let r=1;r<=VIEW_ROW;r++){
+        for(let c=1;c<=VIEW_COL;c++){
             let icon = arr[idx++];
-            grid[r][c] = {icon,show:true};
+            grid[r][c].icon = icon;
             let div = document.createElement('div');
             div.className = 'item';
             div.innerText = icon;
@@ -155,7 +189,6 @@ function clickItem(r,c){
     if(!grid[r][c].show) return;
     const dom = getDom(r,c);
 
-    // 清除之前自动清线定时器
     clearTimeout(clearLineTimer);
     ctx.clearRect(0,0,canvas.width,canvas.height);
 
@@ -185,12 +218,11 @@ function clickItem(r,c){
         document.getElementById('score').innerText = score;
 
         drawPath();
-        // 连线显示800毫秒自动消失
         clearLineTimer = setTimeout(()=>{
             ctx.clearRect(0,0,canvas.width,canvas.height);
         },200);
 
-        setTimeout(checkWin,220);
+        setTimeout(checkWin,900);
     }
     select = null;
 }
@@ -202,26 +234,26 @@ function clearActive(){
     document.querySelectorAll('.item.active').forEach(el=>el.classList.remove('active'));
 }
 
-// 判断两点横向直线连通
+// 横向通路检测
 function lineHorizontal(r,c1,c2){
     let minC = Math.min(c1,c2);
     let maxC = Math.max(c1,c2);
     for(let c=minC+1;c<maxC;c++){
-        if(grid[r][c].show) return false;
+        if(getCellShow(r,c)) return false;
     }
     return true;
 }
-// 判断两点纵向直线连通
+// 纵向通路检测
 function lineVertical(r1,c,r2){
     let minR = Math.min(r1,r2);
     let maxR = Math.max(r1,r2);
     for(let r=minR+1;r<maxR;r++){
-        if(grid[r][c].show) return false;
+        if(getCellShow(r,c)) return false;
     }
     return true;
 }
 
-// 重构标准连连看连通逻辑（最多2个拐点，修复无法消除bug）
+// 连通判断
 function linkCheck(r1,c1,r2,c2){
     if(!grid[r1][c1].show || !grid[r2][c2].show) return false;
     if(r1===r2&&c1===c2) return false;
@@ -243,7 +275,7 @@ function linkCheck(r1,c1,r2,c2){
     // 1个拐点 L型
     let turn1R = r1;
     let turn1C = c2;
-    if(!grid[turn1R][turn1C].show){
+    if(!getCellShow(turn1R,turn1C)){
         if(lineHorizontal(r1,c1,turn1C) && lineVertical(turn1R,turn1C,r2)){
             lastPath = [[r1,c1],[turn1R,turn1C],[r2,c2]];
             return true;
@@ -251,7 +283,7 @@ function linkCheck(r1,c1,r2,c2){
     }
     let turn2R = r2;
     let turn2C = c1;
-    if(!grid[turn2R][turn2C].show){
+    if(!getCellShow(turn2R,turn2C)){
         if(lineVertical(r1,c1,turn2R) && lineHorizontal(turn2R,c1,c2)){
             lastPath = [[r1,c1],[turn2R,turn2C],[r2,c2]];
             return true;
@@ -260,7 +292,7 @@ function linkCheck(r1,c1,r2,c2){
 
     // 2个拐点 Z型 横向中转
     for(let k=0;k<COL;k++){
-        if(!grid[r1][k].show && !grid[r2][k].show){
+        if(!getCellShow(r1,k) && !getCellShow(r2,k)){
             if(lineHorizontal(r1,c1,k) && lineVertical(r1,k,r2) && lineHorizontal(r2,k,c2)){
                 lastPath = [[r1,c1],[r1,k],[r2,k],[r2,c2]];
                 return true;
@@ -269,7 +301,7 @@ function linkCheck(r1,c1,r2,c2){
     }
     // 2个拐点 Z型 纵向中转
     for(let k=0;k<ROW;k++){
-        if(!grid[k][c1].show && !grid[k][c2].show){
+        if(!getCellShow(k,c1) && !getCellShow(k,c2)){
             if(lineVertical(r1,c1,k) && lineHorizontal(k,c1,c2) && lineVertical(k,c2,r2)){
                 lastPath = [[r1,c1],[k,c1],[k,c2],[r2,c2]];
                 return true;
@@ -279,30 +311,95 @@ function linkCheck(r1,c1,r2,c2){
     return false;
 }
 
-// 精准绘制折线，使用DOM真实坐标杜绝偏移
+// 坐标转换：格子坐标 → Canvas像素
+function gridToCanvas(r,c){
+    if(!isBorder(r,c)){
+        const dom = getDom(r,c);
+        const rect = dom.getBoundingClientRect();
+        const boxRect = gameBox.getBoundingClientRect();
+        return {
+            x: rect.left - boxRect.left + rect.width/2,
+            y: rect.top - boxRect.top + rect.height/2
+        };
+    }
+
+    const boardLeft = boxPadding;
+    const boardTop = boxPadding;
+    const boardRight = canvas.width - boxPadding;
+    const boardBottom = canvas.height - boxPadding;
+
+    // 单个格子左上角基准位置
+    const cellLeft = (cc) => boxPadding + (cc - 1) * (cellW + cellGap);
+    const cellTop = (rr) => boxPadding + (rr - 1) * (cellW + cellGap);
+
+    if(r === 0){
+        // 棋盘上方外侧，紧贴顶部边框
+        return {
+            x: cellLeft(c) + cellW / 2,
+            y: boardTop
+        };
+    }
+    if(r === ROW - 1){
+        // 棋盘下方外侧
+        return {
+            x: cellLeft(c) + cellW / 2,
+            y: boardBottom
+        };
+    }
+    if(c === 0){
+        // 棋盘左侧外侧
+        return {
+            x: boardLeft,
+            y: cellTop(r) + cellW / 2
+        };
+    }
+    if(c === COL - 1){
+        // 棋盘右侧外侧
+        return {
+            x: boardRight,
+            y: cellTop(r) + cellW / 2
+        };
+    }
+}
+
+// 合并路径上共线多余拐点，保证直线流畅
+function simplifyPointList(points){
+    if(points.length <= 2) return points;
+    const out = [points[0]];
+    for(let i=1;i<points.length-1;i++){
+        const prev = out[out.length-1];
+        const curr = points[i];
+        const next = points[i+1];
+        // 判断三点在一条水平线 / 垂直线
+        const hLine = (prev.y === curr.y && curr.y === next.y);
+        const vLine = (prev.x === curr.x && curr.x === next.x);
+        if(!hLine && !vLine){
+            out.push(curr);
+        }
+    }
+    out.push(points[points.length-1]);
+    return out;
+}
+
 function drawPath(){
     ctx.strokeStyle="#f44336";
     ctx.lineWidth=3;
     ctx.beginPath();
-    for(let i=0;i<lastPath.length;i++){
-        const [r,c] = lastPath[i];
-        const dom = getDom(r,c);
-        const rect = dom.getBoundingClientRect();
-        const boxRect = gameBox.getBoundingClientRect();
-        const x = rect.left - boxRect.left + rect.width/2;
-        const y = rect.top - boxRect.top + rect.height/2;
-        if(i===0){
-            ctx.moveTo(x,y);
-        }else{
-            ctx.lineTo(x,y);
-        }
+
+    // 全部转为像素坐标
+    const rawPoints = lastPath.map(([r,c])=> gridToCanvas(r,c));
+    const cleanPoints = simplifyPointList(rawPoints);
+
+    ctx.moveTo(cleanPoints[0].x, cleanPoints[0].y);
+    for(let i=1;i<cleanPoints.length;i++){
+        ctx.lineTo(cleanPoints[i].x, cleanPoints[i].y);
     }
     ctx.stroke();
 }
 
 function checkWin(){
-    for(let r=0;r<ROW;r++){
-        for(let c=0;c<COL;c++){
+    for(let r=1;r<=VIEW_ROW;r++){
+        for(let c=1;c<=VIEW_COL;c++){
             if(grid[r][c].show) return;
         }
     }
@@ -312,7 +409,7 @@ function checkWin(){
 
 window.onload = initGame;
 window.addEventListener('resize',()=>{
-    setTimeout(resizeCanvas,50);
+    setTimeout(resizeCanvas,80);
     ctx.clearRect(0,0,canvas.width,canvas.height);
 });
 </script>
