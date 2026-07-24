@@ -6,20 +6,35 @@
 <title>网页连连看</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent;}
-body{background:#f0f6ff;display:flex;flex-direction:column;align-items:center;padding:12px 6px;min-height:100vh}
-.info{margin-bottom:10px;font-size:16px;text-align:center}
+body{
+    background:#f0f6ff;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:12px 6px;
+    min-height:100vh;
+}
+.info{
+    margin-bottom:10px;
+    font-size:16px;
+    text-align:center;
+}
 #gameBox{
     display:grid;
     gap:3px;
     background:#b0c4de;
     padding:6px;
     border-radius:8px;
+    /* 限制最大宽度，自动适配手机 */
+    width: min(96vw, 420px);
 }
 .item{
-    width:100%;height:100%;
+    width:100%;
+    aspect-ratio:1/1;
     background:#fff;
     display:flex;
-    align-items:center;justify-content:center;
+    align-items:center;
+    justify-content:center;
     font-size:clamp(18px,4vw,26px);
     border-radius:4px;
     cursor:pointer;
@@ -48,16 +63,6 @@ button:active{background:#2669e0}
     position:absolute;
     pointer-events:none;
 }
-@media screen and (max-width: 520px){
-    #gameBox{
-        width:min(96vw,420px);
-    }
-}
-@media screen and (min-width: 521px){
-    #gameBox{
-        width:420px;
-    }
-}
 </style>
 </head>
 <body>
@@ -80,17 +85,19 @@ let select = null;
 let score = 0;
 let timer = null;
 let remainTime = 180;
-let lastPath = []; // 保存连线拐点坐标
+let lastPath = [];
+
 const gameBox = document.getElementById('gameBox');
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 
+// 更新画布大小，严格对齐gameBox
 function resizeCanvas(){
     const rect = gameBox.getBoundingClientRect();
     canvas.width = rect.width;
     canvas.height = rect.height;
-    canvas.style.left = rect.left+'px';
-    canvas.style.top = rect.top+'px';
+    canvas.style.left = rect.left + 'px';
+    canvas.style.top = rect.top + 'px';
 }
 
 function initGame(){
@@ -100,18 +107,19 @@ function initGame(){
     document.getElementById('score').innerText = score;
     document.getElementById('time').innerText = remainTime;
     select = null;
+    lastPath = [];
     gameBox.innerHTML = '';
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    lastPath = [];
     gameBox.style.gridTemplateColumns = `repeat(${COL},1fr)`;
 
     let arr = [];
-    let total = ROW*COL;
+    let total = ROW * COL;
     for(let i=0;i<total/2;i++){
-        let icon = ICONS[i%ICONS.length];
+        let icon = ICONS[i % ICONS.length];
         arr.push(icon,icon);
     }
     arr.sort(()=>Math.random()-0.5);
+
     grid = [];
     let idx=0;
     for(let r=0;r<ROW;r++){
@@ -128,7 +136,7 @@ function initGame(){
             gameBox.appendChild(div);
         }
     }
-    setTimeout(resizeCanvas,80);
+    setTimeout(resizeCanvas,100);
     startTimer();
 }
 
@@ -183,7 +191,6 @@ function clearActive(){
     document.querySelectorAll('.item.active').forEach(el=>el.classList.remove('active'));
 }
 
-// 判断连通，同时记录拐点路径
 function linkCheck(r1,c1,r2,c2){
     if(!grid[r1][c1].show || !grid[r2][c2].show) return false;
     if(r1===r2&&c1===c2) return false;
@@ -198,7 +205,7 @@ function linkCheck(r1,c1,r2,c2){
         return true;
     }
 
-    // 1个拐点
+    // 一个拐点
     if(grid[r1][c2].show===false && lineH(r1,c1,r1,c2) && lineV(r1,c2,r2,c2)){
         lastPath = [[r1,c1],[r1,c2],[r2,c2]];
         return true;
@@ -208,7 +215,7 @@ function linkCheck(r1,c1,r2,c2){
         return true;
     }
 
-    // 2个拐点 横向中转
+    // 两个拐点横向中转
     for(let k=0;k<COL;k++){
         if(grid[r1][k].show===false && grid[r2][k].show===false){
             if(lineH(r1,c1,r1,k) && lineV(r1,k,r2,k) && lineH(r2,k,r2,c2)){
@@ -217,7 +224,7 @@ function linkCheck(r1,c1,r2,c2){
             }
         }
     }
-    // 2个拐点 纵向中转
+    // 两个拐点纵向中转
     for(let k=0;k<ROW;k++){
         if(grid[k][c1].show===false && grid[k][c2].show===false){
             if(lineV(r1,c1,k,c1) && lineH(k,c1,k,c2) && lineV(k,c2,r2,c2)){
@@ -246,25 +253,23 @@ function lineV(r1,c,r2){
     return true;
 }
 
-// 根据拐点数组绘制折线
+// 【修复核心】使用DOM真实位置获取中心点，不再靠固定尺寸计算，杜绝偏移
 function drawPath(){
-    const itemDom = document.querySelector('.item');
-    const gap = 3;
-    const itemW = itemDom.offsetWidth + gap;
-    function getPos(r,c){
-        return {
-            x: c * itemW + itemW / 2,
-            y: r * itemW + itemW / 2
-        }
-    }
     ctx.strokeStyle="#f44336";
     ctx.lineWidth=3;
     ctx.beginPath();
-    const start = getPos(lastPath[0][0], lastPath[0][1]);
-    ctx.moveTo(start.x, start.y);
-    for(let i=1;i<lastPath.length;i++){
-        let p = getPos(lastPath[i][0], lastPath[i][1]);
-        ctx.lineTo(p.x, p.y);
+    for(let i=0;i<lastPath.length;i++){
+        const [r,c] = lastPath[i];
+        const dom = getDom(r,c);
+        const rect = dom.getBoundingClientRect();
+        const boxRect = gameBox.getBoundingClientRect();
+        const x = rect.left - boxRect.left + rect.width/2;
+        const y = rect.top - boxRect.top + rect.height/2;
+        if(i===0){
+            ctx.moveTo(x,y);
+        }else{
+            ctx.lineTo(x,y);
+        }
     }
     ctx.stroke();
 }
@@ -280,7 +285,10 @@ function checkWin(){
 }
 
 window.onload = initGame;
-window.onresize = resizeCanvas;
+window.addEventListener('resize',()=>{
+    setTimeout(resizeCanvas,50);
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+});
 </script>
 </body>
 </html>
