@@ -25,7 +25,6 @@ body{
     background:#b0c4de;
     padding:6px;
     border-radius:8px;
-    /* 限制最大宽度，自动适配手机 */
     width: min(96vw, 420px);
 }
 .item{
@@ -86,12 +85,12 @@ let score = 0;
 let timer = null;
 let remainTime = 180;
 let lastPath = [];
+let clearLineTimer = null;
 
 const gameBox = document.getElementById('gameBox');
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 
-// 更新画布大小，严格对齐gameBox
 function resizeCanvas(){
     const rect = gameBox.getBoundingClientRect();
     canvas.width = rect.width;
@@ -102,6 +101,7 @@ function resizeCanvas(){
 
 function initGame(){
     clearInterval(timer);
+    clearTimeout(clearLineTimer);
     score = 0;
     remainTime = 180;
     document.getElementById('score').innerText = score;
@@ -154,10 +154,14 @@ function startTimer(){
 function clickItem(r,c){
     if(!grid[r][c].show) return;
     const dom = getDom(r,c);
+
+    // 清除之前自动清线定时器
+    clearTimeout(clearLineTimer);
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
     if(select && select.r===r && select.c===c){
         dom.classList.remove('active');
         select = null;
-        ctx.clearRect(0,0,canvas.width,canvas.height);
         lastPath = [];
         return;
     }
@@ -167,10 +171,11 @@ function clickItem(r,c){
         select = {r,c};
         return;
     }
+
     const s = select;
     clearActive();
-    ctx.clearRect(0,0,canvas.width,canvas.height);
     lastPath = [];
+
     if(grid[s.r][s.c].icon === grid[r][c].icon && linkCheck(s.r,s.c,r,c)){
         grid[s.r][s.c].show = false;
         grid[r][c].show = false;
@@ -178,7 +183,13 @@ function clickItem(r,c){
         getDom(r,c).classList.add('hide');
         score +=10;
         document.getElementById('score').innerText = score;
+
         drawPath();
+        // 连线显示800毫秒自动消失
+        clearLineTimer = setTimeout(()=>{
+            ctx.clearRect(0,0,canvas.width,canvas.height);
+        },200);
+
         setTimeout(checkWin,220);
     }
     select = null;
@@ -191,43 +202,75 @@ function clearActive(){
     document.querySelectorAll('.item.active').forEach(el=>el.classList.remove('active'));
 }
 
+// 判断两点横向直线连通
+function lineHorizontal(r,c1,c2){
+    let minC = Math.min(c1,c2);
+    let maxC = Math.max(c1,c2);
+    for(let c=minC+1;c<maxC;c++){
+        if(grid[r][c].show) return false;
+    }
+    return true;
+}
+// 判断两点纵向直线连通
+function lineVertical(r1,c,r2){
+    let minR = Math.min(r1,r2);
+    let maxR = Math.max(r1,r2);
+    for(let r=minR+1;r<maxR;r++){
+        if(grid[r][c].show) return false;
+    }
+    return true;
+}
+
+// 重构标准连连看连通逻辑（最多2个拐点，修复无法消除bug）
 function linkCheck(r1,c1,r2,c2){
     if(!grid[r1][c1].show || !grid[r2][c2].show) return false;
     if(r1===r2&&c1===c2) return false;
 
-    // 直线
-    if(r1===r2 && lineH(r1,c1,r1,c2)){
-        lastPath = [[r1,c1],[r2,c2]];
-        return true;
+    // 0拐点 直线
+    if(r1 === r2){
+        if(lineHorizontal(r1,c1,c2)){
+            lastPath = [[r1,c1],[r2,c2]];
+            return true;
+        }
     }
-    if(c1===c2 && lineV(r1,c1,r2,c1)){
-        lastPath = [[r1,c1],[r2,c2]];
-        return true;
-    }
-
-    // 一个拐点
-    if(grid[r1][c2].show===false && lineH(r1,c1,r1,c2) && lineV(r1,c2,r2,c2)){
-        lastPath = [[r1,c1],[r1,c2],[r2,c2]];
-        return true;
-    }
-    if(grid[r2][c1].show===false && lineV(r1,c1,r2,c1) && lineH(r2,c1,r2,c2)){
-        lastPath = [[r1,c1],[r2,c1],[r2,c2]];
-        return true;
+    if(c1 === c2){
+        if(lineVertical(r1,c1,r2)){
+            lastPath = [[r1,c1],[r2,c2]];
+            return true;
+        }
     }
 
-    // 两个拐点横向中转
+    // 1个拐点 L型
+    let turn1R = r1;
+    let turn1C = c2;
+    if(!grid[turn1R][turn1C].show){
+        if(lineHorizontal(r1,c1,turn1C) && lineVertical(turn1R,turn1C,r2)){
+            lastPath = [[r1,c1],[turn1R,turn1C],[r2,c2]];
+            return true;
+        }
+    }
+    let turn2R = r2;
+    let turn2C = c1;
+    if(!grid[turn2R][turn2C].show){
+        if(lineVertical(r1,c1,turn2R) && lineHorizontal(turn2R,c1,c2)){
+            lastPath = [[r1,c1],[turn2R,turn2C],[r2,c2]];
+            return true;
+        }
+    }
+
+    // 2个拐点 Z型 横向中转
     for(let k=0;k<COL;k++){
-        if(grid[r1][k].show===false && grid[r2][k].show===false){
-            if(lineH(r1,c1,r1,k) && lineV(r1,k,r2,k) && lineH(r2,k,r2,c2)){
+        if(!grid[r1][k].show && !grid[r2][k].show){
+            if(lineHorizontal(r1,c1,k) && lineVertical(r1,k,r2) && lineHorizontal(r2,k,c2)){
                 lastPath = [[r1,c1],[r1,k],[r2,k],[r2,c2]];
                 return true;
             }
         }
     }
-    // 两个拐点纵向中转
+    // 2个拐点 Z型 纵向中转
     for(let k=0;k<ROW;k++){
-        if(grid[k][c1].show===false && grid[k][c2].show===false){
-            if(lineV(r1,c1,k,c1) && lineH(k,c1,k,c2) && lineV(k,c2,r2,c2)){
+        if(!grid[k][c1].show && !grid[k][c2].show){
+            if(lineVertical(r1,c1,k) && lineHorizontal(k,c1,c2) && lineVertical(k,c2,r2)){
                 lastPath = [[r1,c1],[k,c1],[k,c2],[r2,c2]];
                 return true;
             }
@@ -236,24 +279,7 @@ function linkCheck(r1,c1,r2,c2){
     return false;
 }
 
-function lineH(r,c1,c2){
-    let min = Math.min(c1,c2);
-    let max = Math.max(c1,c2);
-    for(let c=min+1;c<max;c++){
-        if(grid[r][c].show) return false;
-    }
-    return true;
-}
-function lineV(r1,c,r2){
-    let min = Math.min(r1,r2);
-    let max = Math.max(r1,r2);
-    for(let r=min+1;r<max;r++){
-        if(grid[r][c].show) return false;
-    }
-    return true;
-}
-
-// 【修复核心】使用DOM真实位置获取中心点，不再靠固定尺寸计算，杜绝偏移
+// 精准绘制折线，使用DOM真实坐标杜绝偏移
 function drawPath(){
     ctx.strokeStyle="#f44336";
     ctx.lineWidth=3;
