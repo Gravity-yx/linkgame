@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<!-- 移动端核心适配标签，适配手机、刘海屏，禁止缩放 -->
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>网页连连看</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent;}
+body{background:#f0f6ff;display:flex;flex-direction:column;align-items:center;padding:12px 6px;min-height:100vh}
+.info{margin-bottom:10px;font-size:16px;text-align:center}
+#gameBox{
+    display:grid;
+    gap:3px;
+    background:#b0c4de;
+    padding:6px;
+    border-radius:8px;
+}
+.item{
+    width:100%;height:100%;
+    background:#fff;
+    display:flex;
+    align-items:center;justify-content:center;
+    font-size:clamp(18px,4vw,26px);
+    border-radius:4px;
+    cursor:pointer;
+    user-select:none;
+    transition:0.15s;
+}
+.item.active{
+    background:#ffd700;
+}
+.item.hide{
+    visibility:hidden;
+}
+.btns{margin-top:14px}
+button{
+    padding:9px 20px;
+    font-size:16px;
+    cursor:pointer;
+    border:none;
+    background:#4080ff;
+    color:white;
+    border-radius:8px;
+    margin:0 6px;
+}
+button:active{background:#2669e0}
+#canvas{
+    position:absolute;
+    pointer-events:none;
+}
+/* 自动限制游戏区域最大宽度，手机自动缩小方块，电脑保持舒适尺寸 */
+@media screen and (max-width: 520px){
+    #gameBox{
+        width:min(96vw,420px);
+    }
+}
+@media screen and (min-width: 521px){
+    #gameBox{
+        width:420px;
+    }
+}
+</style>
+</head>
+<body>
+<div class="info">
+    分数：<span id="score">0</span>｜
+    剩余时间：<span id="time">180</span>秒
+</div>
+<div id="gameBox"></div>
+<div class="btns">
+    <button onclick="initGame()">重新开始</button>
+</div>
+<canvas id="canvas"></canvas>
+
+<script>
+// 游戏配置
+const ROW = 6;
+const COL = 8;
+const ICONS = ['🍎','🍐','🍊','🍋','🍇','🍓','🍒','🥝','🍑','🥭','🍌','🫐'];
+let grid = [];
+let select = null;
+let score = 0;
+let timer = null;
+let remainTime = 180;
+const gameBox = document.getElementById('gameBox');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+// 画布跟随游戏面板适配
+function resizeCanvas(){
+    const rect = gameBox.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+    canvas.style.left = rect.left+'px';
+    canvas.style.top = rect.top+'px';
+}
+
+// 初始化游戏
+function initGame(){
+    clearInterval(timer);
+    score = 0;
+    remainTime = 180;
+    document.getElementById('score').innerText = score;
+    document.getElementById('time').innerText = remainTime;
+    select = null;
+    gameBox.innerHTML = '';
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    gameBox.style.gridTemplateColumns = `repeat(${COL},1fr)`;
+
+    // 生成成对图标
+    let arr = [];
+    let total = ROW*COL;
+    for(let i=0;i<total/2;i++){
+        let icon = ICONS[i%ICONS.length];
+        arr.push(icon,icon);
+    }
+    // 随机洗牌
+    arr.sort(()=>Math.random()-0.5);
+    grid = [];
+    let idx=0;
+    for(let r=0;r<ROW;r++){
+        grid[r] = [];
+        for(let c=0;c<COL;c++){
+            let icon = arr[idx++];
+            grid[r][c] = {icon,show:true};
+            let div = document.createElement('div');
+            div.className = 'item';
+            div.innerText = icon;
+            div.dataset.r = r;
+            div.dataset.c = c;
+            div.onclick = ()=>clickItem(r,c);
+            gameBox.appendChild(div);
+        }
+    }
+    setTimeout(resizeCanvas,80);
+    startTimer();
+}
+
+// 倒计时
+function startTimer(){
+    timer = setInterval(()=>{
+        remainTime--;
+        document.getElementById('time').innerText = remainTime;
+        if(remainTime<=0){
+            clearInterval(timer);
+            alert('时间到！游戏结束，得分：'+score);
+        }
+    },1000);
+}
+
+// 方块点击逻辑
+function clickItem(r,c){
+    if(!grid[r][c].show) return;
+    const dom = getDom(r,c);
+    if(select && select.r===r && select.c===c){
+        dom.classList.remove('active');
+        select = null;
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        return;
+    }
+    if(!select){
+        clearActive();
+        dom.classList.add('active');
+        select = {r,c};
+        return;
+    }
+    const s = select;
+    clearActive();
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    if(grid[s.r][s.c].icon === grid[r][c].icon && linkCheck(s.r,s.c,r,c)){
+        grid[s.r][s.c].show = false;
+        grid[r][c].show = false;
+        getDom(s.r,s.c).classList.add('hide');
+        getDom(r,c).classList.add('hide');
+        score +=10;
+        document.getElementById('score').innerText = score;
+        drawLine(s.r,s.c,r,c);
+        setTimeout(checkWin,220);
+    }
+    select = null;
+}
+
+function getDom(r,c){
+    return document.querySelector(`.item[data-r="${r}"][data-c="${c}"]`);
+}
+function clearActive(){
+    document.querySelectorAll('.item.active').forEach(el=>el.classList.remove('active'));
+}
+
+// 连连看标准连通判断（最多2个拐点）
+function linkCheck(r1,c1,r2,c2){
+    if(!grid[r1][c1].show || !grid[r2][c2].show) return false;
+    if(r1===r2&&c1===c2) return false;
+    // 直线连通
+    if(lineH(r1,c1,r1,c2) && r1===r2) return true;
+    if(lineV(r1,c1,r2,c1) && c1===c2) return true;
+    // 1个拐点
+    if(grid[r1][c2].show===false && lineH(r1,c1,r1,c2) && lineV(r1,c2,r2,c2)) return true;
+    if(grid[r2][c1].show===false && lineV(r1,c1,r2,c1) && lineH(r2,c1,r2,c2)) return true;
+    // 2个拐点
+    for(let k=0;k<COL;k++){
+        if(grid[r1][k].show===false && grid[r2][k].show===false){
+            if(lineH(r1,c1,r1,k) && lineV(r1,k,r2,k) && lineH(r2,k,r2,c2)) return true;
+        }
+    }
+    for(let k=0;k<ROW;k++){
+        if(grid[k][c1].show===false && grid[k][c2].show===false){
+            if(lineV(r1,c1,k,c1) && lineH(k,c1,k,c2) && lineV(k,c2,r2,c2)) return true;
+        }
+    }
+    return false;
+}
+function lineH(r,c1,c2){
+    let min = Math.min(c1,c2);
+    let max = Math.max(c1,c2);
+    for(let c=min+1;c<max;c++){
+        if(grid[r][c].show) return false;
+    }
+    return true;
+}
+function lineV(r1,c,r2){
+    let min = Math.min(r1,r2);
+    let max = Math.max(r1,r2);
+    for(let r=min+1;r<max;r++){
+        if(grid[r][c].show) return false;
+    }
+    return true;
+}
+
+// 绘制消除连线
+function drawLine(r1,c1,r2,c2){
+    const itemDom = document.querySelector('.item');
+    const itemSize = itemDom.offsetWidth + 3;
+    const getX = c=>c*itemSize + itemSize/2;
+    const getY = r=>r*itemSize + itemSize/2;
+    ctx.strokeStyle="#f44336";
+    ctx.lineWidth=3;
+    ctx.beginPath();
+    ctx.moveTo(getX(c1),getY(r1));
+    ctx.lineTo(getX(c2),getY(r2));
+    ctx.stroke();
+}
+
+// 判断全部消除，游戏胜利
+function checkWin(){
+    for(let r=0;r<ROW;r++){
+        for(let c=0;c<COL;c++){
+            if(grid[r][c].show) return;
+        }
+    }
+    clearInterval(timer);
+    setTimeout(()=>alert('恭喜通关！最终得分：'+score),100);
+}
+
+window.onload = initGame;
+window.onresize = resizeCanvas;
+</script>
+</body>
+</html>
