@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>连连看</title>
+<title>连连看｜图片版 点击BUG修复</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent;}
 html,body{
@@ -43,6 +43,7 @@ body{
     padding:6px;
     border-radius:8px;
     width:fit-content;
+    position:relative;
     transition: filter 0.3s;
 }
 #gameBox.dim{
@@ -52,23 +53,24 @@ body{
     width:100%;
     aspect-ratio:1/1;
     background:#fff;
-    /* 重点：背景图片配置 */
     background-repeat:no-repeat;
     background-position:center;
-    background-size:78%; /* 控制图片占格子大小 */
-    display:block;
+    background-size:78%;
     border-radius:4px;
     cursor:pointer;
     user-select:none;
     transition:0.2s ease;
     opacity:1;
     transform:scale(1);
+    /* 使用阴影实现选中高亮，不破坏背景图片 */
+    box-shadow:none;
 }
+/* ✅ 修复：使用外发光代替背景叠加，图片不会被遮挡 */
 .item.active{
-    background:#ffd700;
+    box-shadow: 0 0 0 3px #ffd700;
 }
 .item.hint-mark{
-    background:#88ff88 !important;
+    box-shadow: 0 0 0 3px #3cd23c;
 }
 .item.hide{
     visibility:hidden;
@@ -87,7 +89,10 @@ button{
 button:active{background:#2669e0}
 #canvas{
     position:absolute;
+    left:6px;
+    top:6px;
     pointer-events:none;
+    z-index:10;
 }
 
 /* 胜利弹窗 */
@@ -175,14 +180,15 @@ button:active{background:#2669e0}
     <button onclick="levelSelect(3)">困难(12×7)</button>
 </div>
 
-<div id="gameBox"></div>
+<div id="gameBox">
+    <canvas id="canvas"></canvas>
+</div>
 
 <div class="bottom-bar">
     <button onclick="useHint()">💡提示(<span id="hintCount">3</span>)</button>
     <button onclick="shuffleBlock()">🔀洗牌(<span id="shuffleCount">3</span>)</button>
     <button onclick="initGame()">重新开始本局</button>
 </div>
-<canvas id="canvas"></canvas>
 
 <div class="win-mask" id="winMask">
     <div class="win-card">
@@ -197,7 +203,6 @@ button:active{background:#2669e0}
 </div>
 
 <script>
-// 竖屏友好配置 行数>列数
 const LEVEL_CONFIG = {
     1:{VIEW_ROW:8, VIEW_COL:5, time:240},
     2:{VIEW_ROW:10, VIEW_COL:6, time:180},
@@ -206,8 +211,7 @@ const LEVEL_CONFIG = {
 let nowLevel = 2;
 let VIEW_ROW, VIEW_COL, ROW, COL;
 
-// =========【重点修改区域】图片路径清单 =========
-// 把你的图片依次放入 images文件夹，修改文件名匹配这里
+// 修改为你的图片路径
 const IMAGE_LIST = [
     'images/pic01.png',
     'images/pic02.png',
@@ -268,14 +272,13 @@ function autoResizeBoard(){
 
 function resizeCanvas(){
     const rect = gameBox.getBoundingClientRect();
-    canvas.width = rect.width;
-    canvas.height = rect.height;
-    canvas.style.left = rect.left + 'px';
-    canvas.style.top = rect.top + 'px';
+    canvas.width = rect.width - 12;
+    canvas.height = rect.height - 12;
+
     const style = getComputedStyle(gameBox);
     boxPadding = parseFloat(style.paddingLeft);
     cellGap = parseFloat(style.gap);
-    cellW = (canvas.width - boxPadding*2 - cellGap*(VIEW_COL-1)) / VIEW_COL;
+    cellW = (canvas.width - cellGap*(VIEW_COL-1)) / VIEW_COL;
 }
 
 function isBorder(r,c){
@@ -294,7 +297,7 @@ function initGame(){
     document.getElementById('time').innerText = remainTime;
     select = null;
     lastPath = [];
-    gameBox.innerHTML = '';
+    document.querySelectorAll('.item').forEach(el=>el.remove());
     ctx.clearRect(0,0,canvas.width,canvas.height);
     gameBox.classList.remove('dim');
     closeWinDialog();
@@ -328,7 +331,6 @@ function initGame(){
             grid[r][c].imgUrl = imgSrc;
             let div = document.createElement('div');
             div.className = 'item';
-            // 设置背景图片，不再写文字
             div.style.backgroundImage = `url(${imgSrc})`;
             div.dataset.r = r;
             div.dataset.c = c;
@@ -359,12 +361,14 @@ function clickItem(r,c){
     clearTimeout(clearLineTimer);
     ctx.clearRect(0,0,canvas.width,canvas.height);
 
+    // 取消选中
     if(select && select.r===r && select.c===c){
         dom.classList.remove('active');
         select = null;
         lastPath = [];
         return;
     }
+    // 选中第一个
     if(!select){
         clearActive();
         dom.classList.add('active');
@@ -478,26 +482,10 @@ function linkCheck(r1,c1,r2,c2){
 }
 
 function gridToCanvas(r,c){
-    if(!isBorder(r,c)){
-        const dom = getDom(r,c);
-        const rect = dom.getBoundingClientRect();
-        const boxRect = gameBox.getBoundingClientRect();
-        return {
-            x: rect.left - boxRect.left + rect.width/2,
-            y: rect.top - boxRect.top + rect.height/2
-        };
-    }
-    const boardLeft = boxPadding;
-    const boardTop = boxPadding;
-    const boardRight = canvas.width - boxPadding;
-    const boardBottom = canvas.height - boxPadding;
-    const cellLeft = (cc) => boxPadding + (cc - 1) * (cellW + cellGap);
-    const cellTop = (rr) => boxPadding + (rr - 1) * (cellW + cellGap);
-
-    if(r === 0) return {x: cellLeft(c) + cellW / 2, y: boardTop};
-    if(r === ROW - 1) return {x: cellLeft(c) + cellW / 2, y: boardBottom};
-    if(c === 0) return {x: boardLeft, y: cellTop(r) + cellW / 2};
-    if(c === COL - 1) return {x: boardRight, y: cellTop(r) + cellW / 2};
+    const offset = boxPadding;
+    const x = offset + (c-1)*(cellW + cellGap) + cellW/2;
+    const y = offset + (r-1)*(cellW + cellGap) + cellW/2;
+    return {x,y};
 }
 
 function simplifyPointList(points){
@@ -511,18 +499,25 @@ function simplifyPointList(points){
         const vLine = (prev.x === curr.x && curr.x === next.x);
         if(!hLine && !vLine) out.push(curr);
     }
-    out.push(points.length-1);
+    out.push(points[points.length-1]);
     return out;
 }
 
 function drawPath(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
     ctx.strokeStyle="#f44336";
     ctx.lineWidth=3;
+    ctx.lineCap="round";
+    ctx.lineJoin="round";
     ctx.beginPath();
+
     const rawPoints = lastPath.map(([r,c])=> gridToCanvas(r,c));
     const cleanPoints = simplifyPointList(rawPoints);
+
     ctx.moveTo(cleanPoints[0].x, cleanPoints[0].y);
-    for(let i=1;i<cleanPoints.length;i++) ctx.lineTo(cleanPoints[i].x, cleanPoints[i].y);
+    for(let i=1;i<cleanPoints.length;i++){
+        ctx.lineTo(cleanPoints[i].x, cleanPoints[i].y);
+    }
     ctx.stroke();
 }
 
