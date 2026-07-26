@@ -3,35 +3,38 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>网页连连看｜增强版</title>
+<title>连连看</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent;}
+html,body{
+    min-height:100vh;
+}
 body{
     background:#f0f6ff;
     display:flex;
     flex-direction:column;
     align-items:center;
-    padding:12px 6px;
-    min-height:100vh;
+    padding:max(8px,env(safe-area-inset-top)) 6px max(10px,env(safe-area-inset-bottom));
+    gap:8px;
 }
 .info{
-    margin-bottom:8px;
     font-size:16px;
     text-align:center;
+    flex-shrink:0;
 }
 .level-bar{
     display:flex;
     flex-wrap:wrap;
     gap:6px;
-    margin-bottom:10px;
     justify-content:center;
+    flex-shrink:0;
 }
 .bottom-bar{
-    margin-top:14px;
     display:flex;
     flex-wrap:wrap;
     gap:6px;
     justify-content:center;
+    flex-shrink:0;
 }
 #gameBox{
     display:grid;
@@ -39,16 +42,21 @@ body{
     background:#b0c4de;
     padding:6px;
     border-radius:8px;
-    width: min(96vw, 420px);
+    width:fit-content;
+    transition: filter 0.3s;
+}
+#gameBox.dim{
+    filter: brightness(0.7);
 }
 .item{
     width:100%;
     aspect-ratio:1/1;
     background:#fff;
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    font-size:clamp(18px,4vw,26px);
+    /* 重点：背景图片配置 */
+    background-repeat:no-repeat;
+    background-position:center;
+    background-size:78%; /* 控制图片占格子大小 */
+    display:block;
     border-radius:4px;
     cursor:pointer;
     user-select:none;
@@ -68,16 +76,89 @@ body{
     transform:scale(0.6);
 }
 button{
-    padding:8px 14px;
+    padding:9px 14px;
     font-size:15px;
-    cursor:pointer;
     border:none;
     background:#4080ff;
-    color:white;
+    color:#fff;
     border-radius:8px;
+    cursor:pointer;
 }
 button:active{background:#2669e0}
 #canvas{
+    position:absolute;
+    pointer-events:none;
+}
+
+/* 胜利弹窗 */
+.win-mask{
+    position:fixed;
+    inset:0;
+    background:rgba(0,0,0,0.45);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    z-index:999;
+    opacity:0;
+    pointer-events:none;
+    transition:opacity 0.3s;
+}
+.win-mask.show{
+    opacity:1;
+    pointer-events:auto;
+}
+.win-card{
+    background:linear-gradient(135deg,#fffbe8,#fff2cc);
+    padding:30px 24px;
+    border-radius:16px;
+    text-align:center;
+    width:88vw;
+    max-width:320px;
+    transform:scale(0.6);
+    transition:transform 0.3s cubic-bezier(0.25,0.8,0.25,1);
+    box-shadow:0 8px 30px rgba(212,175,55,0.35);
+    position:relative;
+    overflow:hidden;
+}
+.win-mask.show .win-card{
+    transform:scale(1);
+}
+.trophy{
+    font-size:64px;
+    margin-bottom:12px;
+    animation: bounce 1s infinite alternate;
+}
+@keyframes bounce{
+    from{transform:translateY(0)}
+    to{transform:translateY(-8px)}
+}
+.win-title{
+    font-size:26px;
+    font-weight:bold;
+    color:#b88600;
+    margin-bottom:10px;
+}
+.win-score{
+    font-size:20px;
+    color:#333;
+    margin-bottom:22px;
+}
+.win-buttons{
+    display:flex;
+    gap:10px;
+    justify-content:center;
+    flex-wrap:wrap;
+}
+.btn-restart{
+    background:#d4af37;
+}
+.btn-restart:active{
+    background:#b88600;
+}
+.btn-level{
+    background:#4080ff;
+}
+.confetti{
     position:absolute;
     pointer-events:none;
 }
@@ -89,9 +170,9 @@ button:active{background:#2669e0}
     剩余时间：<span id="time">180</span>秒
 </div>
 <div class="level-bar">
-    <button onclick="levelSelect(1)">简单(5×6)</button>
-    <button onclick="levelSelect(2)">普通(6×8)</button>
-    <button onclick="levelSelect(3)">困难(7×10)</button>
+    <button onclick="levelSelect(1)">简单(8×5)</button>
+    <button onclick="levelSelect(2)">普通(10×6)</button>
+    <button onclick="levelSelect(3)">困难(12×7)</button>
 </div>
 
 <div id="gameBox"></div>
@@ -103,17 +184,45 @@ button:active{background:#2669e0}
 </div>
 <canvas id="canvas"></canvas>
 
+<div class="win-mask" id="winMask">
+    <div class="win-card">
+        <div class="trophy">🏆</div>
+        <div class="win-title">恭喜通关！</div>
+        <div class="win-score">最终得分：<span id="winScore">0</span></div>
+        <div class="win-buttons">
+            <button class="btn-restart" onclick="restartAfterWin()">再来一局</button>
+            <button class="btn-level" onclick="closeWinDialog()">选择难度</button>
+        </div>
+    </div>
+</div>
+
 <script>
-// 关卡配置
+// 竖屏友好配置 行数>列数
 const LEVEL_CONFIG = {
-    1:{VIEW_ROW:5, VIEW_COL:6, time:240},
-    2:{VIEW_ROW:6, VIEW_COL:8, time:180},
-    3:{VIEW_ROW:7, VIEW_COL:10, time:120}
+    1:{VIEW_ROW:8, VIEW_COL:5, time:240},
+    2:{VIEW_ROW:10, VIEW_COL:6, time:180},
+    3:{VIEW_ROW:12, VIEW_COL:7, time:120}
 };
 let nowLevel = 2;
 let VIEW_ROW, VIEW_COL, ROW, COL;
 
-const ICONS = ['🍎','🍐','🍊','🍋','🍇','🍓','🍒','🥝','🍑','🥭','🍌','🫐'];
+// =========【重点修改区域】图片路径清单 =========
+// 把你的图片依次放入 images文件夹，修改文件名匹配这里
+const IMAGE_LIST = [
+    'images/pic01.png',
+    'images/pic02.png',
+    'images/pic03.png',
+    'images/pic04.png',
+    'images/pic05.png',
+    'images/pic06.png',
+    'images/pic07.png',
+    'images/pic08.png',
+    'images/pic09.png',
+    'images/pic10.png',
+    'images/pic11.png',
+    'images/pic12.png',
+];
+
 let grid = [];
 let select = null;
 let score = 0;
@@ -122,19 +231,20 @@ let remainTime = 180;
 let lastPath = [];
 let clearLineTimer = null;
 
-// 道具
 let hintCount = 3;
 let shuffleCount = 3;
 
 const gameBox = document.getElementById('gameBox');
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
+const winMask = document.getElementById('winMask');
+const winScoreText = document.getElementById('winScore');
 
 let boxPadding;
 let cellGap;
 let cellW;
+const MIN_CELL_SIZE = 36;
 
-// 切换关卡
 function levelSelect(lv){
     nowLevel = lv;
     const cfg = LEVEL_CONFIG[lv];
@@ -146,13 +256,22 @@ function levelSelect(lv){
     initGame();
 }
 
+function autoResizeBoard(){
+    const maxBoardWidth = window.innerWidth * 0.96;
+    const padding = 6;
+    const gap = 3;
+    let cellSize = (maxBoardWidth - padding*2 - gap*(VIEW_COL-1)) / VIEW_COL;
+    cellSize = Math.max(cellSize, MIN_CELL_SIZE);
+    gameBox.style.gridTemplateColumns = `repeat(${VIEW_COL}, ${cellSize}px)`;
+    setTimeout(resizeCanvas, 50);
+}
+
 function resizeCanvas(){
     const rect = gameBox.getBoundingClientRect();
     canvas.width = rect.width;
     canvas.height = rect.height;
     canvas.style.left = rect.left + 'px';
     canvas.style.top = rect.top + 'px';
-
     const style = getComputedStyle(gameBox);
     boxPadding = parseFloat(style.paddingLeft);
     cellGap = parseFloat(style.gap);
@@ -177,9 +296,9 @@ function initGame(){
     lastPath = [];
     gameBox.innerHTML = '';
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    gameBox.style.gridTemplateColumns = `repeat(${VIEW_COL},1fr)`;
+    gameBox.classList.remove('dim');
+    closeWinDialog();
 
-    // 重置道具
     hintCount = 3;
     shuffleCount = 3;
     document.getElementById('hintCount').innerText = hintCount;
@@ -189,34 +308,35 @@ function initGame(){
     for(let r=0;r<ROW;r++){
         grid[r] = [];
         for(let c=0;c<COL;c++){
-            if(isBorder(r,c)) grid[r][c] = {icon:null, show:false};
-            else grid[r][c] = {icon:'', show:true};
+            if(isBorder(r,c)) grid[r][c] = {imgUrl:null, show:false};
+            else grid[r][c] = {imgUrl:'', show:true};
         }
     }
 
     let arr = [];
     let total = VIEW_ROW * VIEW_COL;
     for(let i=0;i<total/2;i++){
-        let icon = ICONS[i % ICONS.length];
-        arr.push(icon,icon);
+        const imgSrc = IMAGE_LIST[i % IMAGE_LIST.length];
+        arr.push(imgSrc, imgSrc);
     }
     arr.sort(()=>Math.random()-0.5);
 
     let idx=0;
     for(let r=1;r<=VIEW_ROW;r++){
         for(let c=1;c<=VIEW_COL;c++){
-            let icon = arr[idx++];
-            grid[r][c].icon = icon;
+            const imgSrc = arr[idx++];
+            grid[r][c].imgUrl = imgSrc;
             let div = document.createElement('div');
             div.className = 'item';
-            div.innerText = icon;
+            // 设置背景图片，不再写文字
+            div.style.backgroundImage = `url(${imgSrc})`;
             div.dataset.r = r;
             div.dataset.c = c;
             div.onclick = ()=>clickItem(r,c);
             gameBox.appendChild(div);
         }
     }
-    setTimeout(resizeCanvas,100);
+    autoResizeBoard();
     startTimer();
 }
 
@@ -256,8 +376,7 @@ function clickItem(r,c){
     clearActive();
     lastPath = [];
 
-    if(grid[s.r][s.c].icon === grid[r][c].icon && linkCheck(s.r,s.c,r,c)){
-        // 消除动画
+    if(grid[s.r][s.c].imgUrl === grid[r][c].imgUrl && linkCheck(s.r,s.c,r,c)){
         const dom1 = getDom(s.r,s.c);
         const dom2 = getDom(r,c);
         dom1.classList.add('hide');
@@ -288,7 +407,6 @@ function clearHintMark(){
     document.querySelectorAll('.item.hint-mark').forEach(el=>el.classList.remove('hint-mark'));
 }
 
-// 横向通路检测
 function lineHorizontal(r,c1,c2){
     let minC = Math.min(c1,c2);
     let maxC = Math.max(c1,c2);
@@ -297,7 +415,6 @@ function lineHorizontal(r,c1,c2){
     }
     return true;
 }
-// 纵向通路检测
 function lineVertical(r1,c,r2){
     let minR = Math.min(r1,r2);
     let maxR = Math.max(r1,r2);
@@ -307,7 +424,6 @@ function lineVertical(r1,c,r2){
     return true;
 }
 
-// 连通判断
 function linkCheck(r1,c1,r2,c2){
     if(!grid[r1][c1].show || !grid[r2][c2].show) return false;
     if(r1===r2&&c1===c2) return false;
@@ -395,7 +511,7 @@ function simplifyPointList(points){
         const vLine = (prev.x === curr.x && curr.x === next.x);
         if(!hLine && !vLine) out.push(curr);
     }
-    out.push(points[points.length-1]);
+    out.push(points.length-1);
     return out;
 }
 
@@ -410,7 +526,6 @@ function drawPath(){
     ctx.stroke();
 }
 
-// ======== 提示功能 ========
 function useHint(){
     if(hintCount <= 0){
         alert("提示道具已用完！");
@@ -426,7 +541,7 @@ function useHint(){
                 for(let c2=1;c2<=VIEW_COL;c2++){
                     if(!grid[r2][c2].show) continue;
                     if(r1===r2&&c1===c2) continue;
-                    if(grid[r1][c1].icon === grid[r2][c2].icon && linkCheck(r1,c1,r2,c2)){
+                    if(grid[r1][c1].imgUrl === grid[r2][c2].imgUrl && linkCheck(r1,c1,r2,c2)){
                         findPair = [[r1,c1],[r2,c2]];
                         break outer;
                     }
@@ -444,7 +559,6 @@ function useHint(){
     getDom(findPair[1][0],findPair[1][1]).classList.add('hint-mark');
 }
 
-// ======== 洗牌功能 ========
 function shuffleBlock(){
     if(shuffleCount <= 0){
         alert("洗牌道具已用完！");
@@ -453,18 +567,18 @@ function shuffleBlock(){
     let list = [];
     for(let r=1;r<=VIEW_ROW;r++){
         for(let c=1;c<=VIEW_COL;c++){
-            if(grid[r][c].show) list.push({r,c,icon:grid[r][c].icon});
+            if(grid[r][c].show) list.push({r,c,imgUrl:grid[r][c].imgUrl});
         }
     }
     if(list.length===0) return;
-    // 打乱
     list.sort(()=>Math.random()-0.5);
     let idx=0;
     for(let r=1;r<=VIEW_ROW;r++){
         for(let c=1;c<=VIEW_COL;c++){
             if(grid[r][c].show){
-                grid[r][c].icon = list[idx].icon;
-                getDom(r,c).innerText = list[idx].icon;
+                grid[r][c].imgUrl = list[idx].imgUrl;
+                const dom = getDom(r,c);
+                dom.style.backgroundImage = `url(${list[idx].imgUrl})`;
                 idx++;
             }
         }
@@ -482,14 +596,46 @@ function checkWin(){
         }
     }
     clearInterval(timer);
-    setTimeout(()=>alert('恭喜通关！最终得分：'+score),100);
+    gameBox.classList.add('dim');
+    winScoreText.innerText = score;
+    winMask.classList.add('show');
+    createConfetti();
+}
+
+function createConfetti(){
+    const colors = ['#ffd700','#ff4444','#44bbff','#66ee66','#ff88dd'];
+    const symbols = ['⭐','✦','✧','▬','▪'];
+    const container = winMask.querySelector('.win-card');
+    container.querySelectorAll('.confetti').forEach(el=>el.remove());
+
+    for(let i=0;i<60;i++){
+        let span = document.createElement('span');
+        span.className = 'confetti';
+        span.innerText = symbols[Math.floor(Math.random()*symbols.length)];
+        span.style.color = colors[Math.floor(Math.random()*colors.length)];
+        span.style.left = Math.random()*100+'%';
+        span.style.top = '-10%';
+        span.style.fontSize = (8 + Math.random()*14)+'px';
+        container.appendChild(span);
+
+        const dur = 1800 + Math.random()*1600;
+        span.animate([
+            {transform:`translateY(0) rotate(0deg)`, opacity:1},
+            {transform:`translateY(320px) rotate(${Math.random()*720}deg)`, opacity:0}
+        ],{duration:dur, delay:Math.random()*300, fill:'forwards'});
+    }
+}
+
+function closeWinDialog(){
+    winMask.classList.remove('show');
+}
+function restartAfterWin(){
+    closeWinDialog();
+    initGame();
 }
 
 window.onload = ()=>levelSelect(2);
-window.addEventListener('resize',()=>{
-    setTimeout(resizeCanvas,80);
-    ctx.clearRect(0,0,canvas.width,canvas.height);
-});
+window.addEventListener('resize', autoResizeBoard);
 </script>
 </body>
 </html>
